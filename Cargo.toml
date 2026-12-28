@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/wraith-core",
+    "crates/wraith-identity",
+    "crates/wraith-keystore",
+    "crates/wraith-crypto",
+    "crates/wraith-session",
+    "crates/wraith-protocol",
+    "crates/wraith-transport",
+    "crates/wraith-transport-tor",
+    "crates/wraith-transport-local",
+    "crates/wraith-network",
+    "crates/wraith-discovery",
+    "crates/wraith-relay",
+    "crates/wraith-storage",
+    "crates/wraith-messaging",
+    "crates/wraith-ui",
+    "apps/desktop",
+    "apps/relay-node",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"

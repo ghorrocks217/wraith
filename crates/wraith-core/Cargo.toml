@@ -1,0 +1,12 @@
+[package]
+name = "wraith-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wraith-identity = { path = "../wraith-identity" }
+wraith-keystore = { path = "../wraith-keystore" }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["alloc"] }
+zeroize = "1"

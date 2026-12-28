@@ -1,0 +1,11 @@
+/target/
+.env
+.env.*
+!.env.example
+*.wraith
+*.db
+*.sqlite
+*.sqlite3
+*.key
+*.pem
+*.secret
