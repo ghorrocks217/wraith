@@ -1042,4 +1042,127 @@ mod tests {
 
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn read_record_rejects_oversized_file() {
+        let (manager, directory) = test_manager();
+        let path = directory.join("oversized.wraith");
+
+        let contents = vec![0u8; MAX_RECORD_SIZE as usize + 1];
+        fs::write(&path, contents).unwrap();
+
+        assert!(read_record(&path).is_err());
+
+        fs::remove_dir_all(directory).unwrap();
+        drop(manager);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_record_rejects_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (manager, directory) = test_manager();
+
+        let target = directory.join("real-record");
+        let link = directory.join("linked-record");
+
+        fs::write(&target, b"test data").unwrap();
+        symlink(&target, &link).unwrap();
+
+        assert!(read_record(&link).is_err());
+
+        fs::remove_dir_all(directory).unwrap();
+        drop(manager);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identity_manager_rejects_symlink_directory() {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!(
+            "wraith-symlink-dir-test-{}-{}",
+            std::process::id(),
+            TEST_COUNTER.fetch_add(1, Ordering::Relaxed),
+        ));
+
+        let target = base.with_extension("target");
+        let link = base.with_extension("link");
+
+        fs::create_dir_all(&target).unwrap();
+        symlink(&target, &link).unwrap();
+
+        assert!(IdentityManager::new(&link).is_err());
+
+        fs::remove_file(&link).unwrap();
+        fs::remove_dir_all(&target).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_identity_rejects_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (manager, directory) = test_manager();
+
+        let target = directory.join("real-default");
+        let link = directory.join("default-identity");
+
+        fs::write(&target, b"not-a-real-identity").unwrap();
+        symlink(&target, &link).unwrap();
+
+        assert!(manager.default_identity().is_err());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_creates_private_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (manager, directory) = test_manager();
+        let path = directory.join("private.wraith");
+
+        write_atomic(&path, b"private data").unwrap();
+
+        let metadata = fs::metadata(&path).unwrap();
+        let permissions = metadata.permissions().mode() & 0o777;
+
+        assert_eq!(permissions, 0o600);
+
+        fs::remove_dir_all(directory).unwrap();
+        drop(manager);
+    }
+
+    #[test]
+    fn write_atomic_replaces_existing_file() {
+        let (manager, directory) = test_manager();
+        let path = directory.join("replace.wraith");
+
+        fs::write(&path, b"old contents").unwrap();
+
+        write_atomic(&path, b"new contents").unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), b"new contents");
+
+        fs::remove_dir_all(directory).unwrap();
+        drop(manager);
+    }
+
+    #[test]
+    fn identity_manager_rejects_file_as_directory() {
+        let base = std::env::temp_dir().join(format!(
+            "wraith-file-dir-test-{}-{}",
+            std::process::id(),
+            TEST_COUNTER.fetch_add(1, Ordering::Relaxed),
+        ));
+
+        fs::write(&base, b"not a directory").unwrap();
+
+        assert!(IdentityManager::new(&base).is_err());
+
+        fs::remove_file(base).unwrap();
+    }
 }
