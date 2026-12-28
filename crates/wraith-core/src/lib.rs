@@ -5,8 +5,8 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
-    fs::{self, OpenOptions},
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -136,6 +136,12 @@ impl IdentityManager {
         let directory = directory.as_ref().to_path_buf();
 
         fs::create_dir_all(&directory)?;
+
+        let metadata = fs::symlink_metadata(&directory)?;
+
+        if !metadata.file_type().is_dir() {
+            return Err(CoreError::CorruptRecord);
+        }
 
         #[cfg(unix)]
         {
@@ -333,6 +339,8 @@ impl IdentityManager {
 
             document.validate()?;
 
+            validate_display_name(&display_name)?;
+
             if path != self.identity_path(&document.fingerprint)? {
                 return Err(CoreError::CorruptRecord);
             }
@@ -405,15 +413,21 @@ impl IdentityManager {
     pub fn default_identity(&self) -> Result<Option<String>, CoreError> {
         let path = self.directory.join("default-identity");
 
-        let fingerprint = match fs::read_to_string(&path) {
+        let encoded = match read_record(&path) {
             Ok(value) => value,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(CoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(None);
             }
-            Err(error) => return Err(CoreError::Io(error)),
+            Err(error) => return Err(error),
         };
 
-        let fingerprint = fingerprint.trim();
+        if encoded.len() > 64 {
+            return Err(CoreError::CorruptRecord);
+        }
+
+        let fingerprint = std::str::from_utf8(&encoded)
+            .map_err(|_| CoreError::CorruptRecord)?
+            .trim();
         let identity_path = self.identity_path(fingerprint)?;
         let encoded = read_record(&identity_path)?;
         let stored = decode_record(&encoded)?;
@@ -601,16 +615,34 @@ fn stored_document(stored: &StoredRecord) -> &IdentityDocument {
 }
 
 fn read_record(path: &Path) -> Result<Vec<u8>, CoreError> {
-    let metadata = fs::symlink_metadata(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
 
-    if !metadata.file_type().is_file() || metadata.len() > MAX_RECORD_SIZE {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+
+    if !metadata.is_file() || metadata.len() > MAX_RECORD_SIZE {
         return Err(CoreError::CorruptRecord);
     }
 
-    Ok(fs::read(path)?)
+    let mut contents = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_RECORD_SIZE + 1).read_to_end(&mut contents)?;
+
+    if contents.len() as u64 > MAX_RECORD_SIZE {
+        return Err(CoreError::CorruptRecord);
+    }
+
+    Ok(contents)
 }
 
 fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), CoreError> {
+    let parent = path.parent().ok_or(CoreError::CorruptRecord)?;
     let file_name = path
         .file_name()
         .ok_or(CoreError::CorruptRecord)?
@@ -622,22 +654,26 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), CoreError> {
         path.with_file_name(format!(".{file_name}.tmp-{}-{counter}", std::process::id()));
 
     let result = (|| -> Result<(), CoreError> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
 
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
+
+        let mut file = options.open(&temporary)?;
 
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
 
         fs::rename(&temporary, path)?;
+
+        // Persist the directory entry update, not just the file contents.
+        sync_directory(parent)?;
 
         Ok(())
     })();
@@ -647,6 +683,18 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), CoreError> {
     }
 
     result
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<(), CoreError> {
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> Result<(), CoreError> {
+    // Directory syncing is not uniformly supported across platforms.
+    Ok(())
 }
 
 fn current_timestamp() -> Result<u64, CoreError> {

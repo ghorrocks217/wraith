@@ -10,3 +10,4 @@ wraith-keystore = { path = "../wraith-keystore" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }
 zeroize = "1"
+libc = "0.2"
